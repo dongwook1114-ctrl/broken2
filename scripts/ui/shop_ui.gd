@@ -1,6 +1,19 @@
 class_name ShopUI
 extends RefCounted
 
+const ROOKIE_WEAPON_TEXTURES = {
+	"common": preload("res://assets/gear/sword_weapon_common.png"),
+	"rare": preload("res://assets/gear/sword_weapon_rare.png"),
+	"epic": preload("res://assets/gear/sword_weapon_epic.png"),
+	"legendary": preload("res://assets/gear/sword_weapon_legendary.png")
+}
+const ROOKIE_WEAPON_REGIONS = {
+	"common": Rect2(86.0, 90.0, 329.0, 321.0),
+	"rare": Rect2(68.0, 70.0, 363.0, 361.0),
+	"epic": Rect2(70.0, 66.0, 359.0, 359.0),
+	"legendary": Rect2(78.0, 54.0, 335.0, 375.0)
+}
+static var _rookie_weapon_texture_cache: Dictionary = {}
 static func draw(canvas: CanvasItem, ctx: Dictionary) -> void:
 	var items: Array = ctx.get("shop_items", [])
 	_draw_wood_title(canvas, Rect2(42.0, 122.0, 346.0, 50.0), "EQUIPMENT SUMMON")
@@ -118,16 +131,17 @@ static func _draw_equipment_card(canvas: CanvasItem, rect: Rect2, item: Dictiona
 	var rarity: String = String(item.get("rarity_name", "Common"))
 	var part: String = String(item.get("part", "weapon"))
 	_draw_shadow_round_rect(canvas, rect, 20.0, Color("#fdf8e9"))
-	_draw_round_rect(canvas, rect.grow(-8.0), 15.0, Color("#ffffff"))
+	_draw_round_rect(canvas, rect.grow(-8.0), 15.0, Color("#fff3cf"))
 	_draw_round_rect(canvas, Rect2(rect.position + Vector2(16.0, 16.0), Vector2(rect.size.x - 32.0, 30.0)), 14.0, accent)
 	canvas.draw_string(font, rect.position + Vector2(0.0, 39.0), rarity.to_upper(), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 16, Color.WHITE)
 	var art_rect := Rect2(rect.position + Vector2(34.0, 68.0), Vector2(rect.size.x - 68.0, 124.0))
-	_draw_equipment_art(canvas, art_rect, part, accent)
+	_draw_equipment_art(canvas, art_rect, item, accent)
 	canvas.draw_string(font, rect.position + Vector2(0.0, 216.0), String(item.get("name", "Equipment")), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 20, Color("#2b170b"))
 	canvas.draw_string(font, rect.position + Vector2(0.0, 242.0), String(item.get("part_name", "Part")) + "  |  " + EquipmentData.item_short_label(item), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 14, Color("#4f5e66"))
 	canvas.draw_string(font, rect.position + Vector2(0.0, 263.0), EquipmentData.item_substat_summary(item), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 11, Color("#6d7a84"))
 
-static func _draw_equipment_art(canvas: CanvasItem, rect: Rect2, part: String, accent: Color) -> void:
+static func _draw_equipment_art(canvas: CanvasItem, rect: Rect2, item: Dictionary, accent: Color) -> void:
+	var part := String(item.get("part", "weapon"))
 	var center := rect.position + rect.size * 0.5
 	canvas.draw_circle(center, 76.0, Color(accent.r, accent.g, accent.b, 0.16))
 	for i in range(8):
@@ -137,7 +151,8 @@ static func _draw_equipment_art(canvas: CanvasItem, rect: Rect2, part: String, a
 		canvas.draw_line(from, to, Color(1.0, 1.0, 1.0, 0.50), 3.0)
 	match part:
 		"weapon":
-			_draw_weapon_art(canvas, center, accent)
+			if not _draw_weapon_texture(canvas, item, rect.grow(-8.0)):
+				_draw_weapon_art(canvas, center, accent)
 		"armor":
 			_draw_armor_art(canvas, center, accent)
 		"ring":
@@ -145,6 +160,47 @@ static func _draw_equipment_art(canvas: CanvasItem, rect: Rect2, part: String, a
 		_:
 			_draw_charm_art(canvas, center, accent)
 
+static func _draw_weapon_texture(canvas: CanvasItem, item: Dictionary, rect: Rect2) -> bool:
+	var job_id: String = String(item.get("job_id", "rookie"))
+	if job_id != "rookie" and job_id != "any" and job_id != "":
+		return false
+	var safe_rarity: String = String(item.get("rarity", "common"))
+	if not ROOKIE_WEAPON_REGIONS.has(safe_rarity):
+		safe_rarity = "common"
+	var texture: Texture2D = _rookie_weapon_texture(safe_rarity)
+	if texture == null:
+		return false
+	var source: Rect2 = ROOKIE_WEAPON_REGIONS[safe_rarity] as Rect2
+	var target: Rect2 = _fit_region_rect(source.size, rect)
+	canvas.draw_texture_rect_region(texture, target, source)
+	return true
+
+static func _rookie_weapon_texture(rarity: String) -> Texture2D:
+	if _rookie_weapon_texture_cache.has(rarity):
+		return _rookie_weapon_texture_cache[rarity] as Texture2D
+	var image_path: String = "res://assets/gear/sword_weapon_" + rarity + ".png"
+	var image: Image = Image.load_from_file(image_path)
+	if image == null or image.is_empty():
+		return null
+	var texture: ImageTexture = ImageTexture.create_from_image(image)
+	_rookie_weapon_texture_cache[rarity] = texture
+	return texture
+
+static func _fit_region_rect(source_size: Vector2, rect: Rect2) -> Rect2:
+	if source_size.x <= 0.0 or source_size.y <= 0.0:
+		return rect
+	var scale: float = min(rect.size.x / source_size.x, rect.size.y / source_size.y)
+	var size: Vector2 = source_size * scale
+	return Rect2(rect.position + (rect.size - size) * 0.5, size)
+
+static func _draw_fit_texture(canvas: CanvasItem, texture: Texture2D, rect: Rect2) -> void:
+	var tex_size: Vector2 = texture.get_size()
+	if tex_size.x <= 0.0 or tex_size.y <= 0.0:
+		return
+	var scale: float = min(rect.size.x / tex_size.x, rect.size.y / tex_size.y)
+	var size: Vector2 = tex_size * scale
+	var target: Rect2 = Rect2(rect.position + (rect.size - size) * 0.5, size)
+	canvas.draw_texture_rect(texture, target, false)
 static func _draw_weapon_art(canvas: CanvasItem, center: Vector2, accent: Color) -> void:
 	canvas.draw_line(center + Vector2(-44.0, 42.0), center + Vector2(46.0, -48.0), Color("#5c4635"), 11.0)
 	canvas.draw_line(center + Vector2(-36.0, 34.0), center + Vector2(54.0, -56.0), Color("#f7f1d8"), 7.0)

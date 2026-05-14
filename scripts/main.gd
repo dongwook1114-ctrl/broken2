@@ -1,4 +1,4 @@
-﻿extends Node2D
+extends Node2D
 const JobData := preload("res://scripts/data/job_data.gd")
 const StageData := preload("res://scripts/data/stage_data.gd")
 const SaveData := preload("res://scripts/systems/save_data.gd")
@@ -80,6 +80,7 @@ const NAV_SHOP_BUTTON_RECT := Rect2(0.0, 686.0, 107.5, 78.0)
 const NAV_CARDS_BUTTON_RECT := Rect2(107.5, 686.0, 107.5, 78.0)
 const NAV_BATTLE_BUTTON_RECT := Rect2(215.0, 686.0, 107.5, 78.0)
 const NAV_SOCIAL_BUTTON_RECT := Rect2(322.5, 686.0, 107.5, 78.0)
+const HIT_SFX_POOL_SIZE := 5
 var launcher_pos := Vector2(GAME_SIZE.x * 0.5, LAUNCHER_Y)
 var aim_pos := launcher_pos
 var aiming := false
@@ -115,12 +116,16 @@ var wave_plans := []
 var monster_textures := {}
 var hero_textures := {}
 var hero_launcher_textures := {}
+var lobby_background_texture: Texture2D
 var recall_start := Vector2.ZERO
 var recall_tracking := false
 var speed_multiplier := 1.0
 var hit_effects := []
 var hero_jobs := {}
 var selected_job_id := "rookie"
+var bgm_player: AudioStreamPlayer
+var hit_sfx_players := []
+var hit_sfx_cursor := 0
 
 var selected_stage := 1
 var unlocked_stage := 1
@@ -141,14 +146,23 @@ var gear_inventory_drag_total := 0.0
 var stage_reward := 18
 var current_stage_config := {}
 
+func _exit_tree() -> void:
+	if bgm_player != null and is_instance_valid(bgm_player):
+		bgm_player.stop()
+	for item in hit_sfx_players:
+		var player := item as AudioStreamPlayer
+		if player != null and is_instance_valid(player):
+			player.stop()
 func _ready() -> void:
 	_load_textures()
+	_setup_audio()
 	_setup_job_data()
 	_load_save()
 	_go_camp()
 	set_process(true)
 
 func _load_textures() -> void:
+	lobby_background_texture = _load_png_texture("res://assets/lobby_background.jpg")
 	var blue_monster = load("res://assets/monsters/blue_monster.png")
 	var green_monster = load("res://assets/monsters/green_monster.png")
 	var pink_monster = load("res://assets/monsters/pink_monster.png")
@@ -179,6 +193,61 @@ func _load_textures() -> void:
 		"forest_archer": _load_png_texture("res://assets/heroes/forest_archer_launcher.png")
 	}
 
+func _setup_audio() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var bgm_stream := load("res://assets/sweetjump.mp3")
+	if bgm_stream != null:
+		bgm_player = AudioStreamPlayer.new()
+		bgm_player.name = "BGMPlayer"
+		bgm_player.stream = bgm_stream
+		bgm_player.volume_db = -13.0
+		add_child(bgm_player)
+		bgm_player.finished.connect(_on_bgm_finished)
+		bgm_player.play()
+	var hit_stream := _make_hit_stream()
+	if hit_stream != null:
+		for i in range(HIT_SFX_POOL_SIZE):
+			var player := AudioStreamPlayer.new()
+			player.name = "BallHitSFX" + str(i + 1)
+			player.stream = hit_stream
+			player.volume_db = -4.0
+			add_child(player)
+			hit_sfx_players.append(player)
+
+func _make_hit_stream() -> AudioStreamWAV:
+	var sample_rate := 44100
+	var sample_count := int(sample_rate * 0.15)
+	var data := PackedByteArray()
+	data.resize(sample_count * 2)
+	for i in range(sample_count):
+		var t: float = float(i) / float(sample_rate)
+		var envelope: float = exp(-30.0 * t)
+		var noise_seed: float = sin(float(i) * 12.9898) * 43758.5453
+		var noise: float = ((noise_seed - floor(noise_seed)) * 2.0 - 1.0) * 0.16 * exp(-85.0 * t)
+		var tone: float = sin(TAU * 980.0 * t) * 0.54 + sin(TAU * 1480.0 * t) * 0.24
+		var sample: int = int(clamp((tone + noise) * envelope, -1.0, 1.0) * 32767.0)
+		if sample < 0:
+			sample += 65536
+		data[i * 2] = sample & 0xff
+		data[i * 2 + 1] = (sample >> 8) & 0xff
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = sample_rate
+	stream.stereo = false
+	stream.data = data
+	return stream
+func _on_bgm_finished() -> void:
+	if bgm_player != null and is_instance_valid(bgm_player):
+		bgm_player.play()
+
+func _play_hit_sfx() -> void:
+	if hit_sfx_players.is_empty():
+		return
+	var player: AudioStreamPlayer = hit_sfx_players[hit_sfx_cursor % hit_sfx_players.size()]
+	hit_sfx_cursor += 1
+	player.pitch_scale = randf_range(0.94, 1.06)
+	player.play(0.0)
 func _load_png_texture(path: String):
 	var texture = load(path)
 	if texture is Texture2D:
@@ -986,6 +1055,7 @@ func _hit_block(index: int, hit_pos: Vector2) -> void:
 	var is_bonus: bool = String(block["kind"]) == "bonus"
 	var target := _target_info(block)
 	_add_hit_effect(hit_pos, "", Color("#fff3a6"), 0.22, "spark")
+	_play_hit_sfx()
 	if is_bonus:
 		temp_balls += 1
 		_add_hit_effect(center + Vector2(0.0, -14.0), "+BALL", Color("#8ef6ff"), 0.62, "text")
@@ -1237,7 +1307,7 @@ func _draw_battle() -> void:
 	})
 
 func _draw_background() -> void:
-	BackgroundUI.draw(self, GAME_SIZE, phase)
+	BackgroundUI.draw(self, GAME_SIZE, phase, lobby_background_texture)
 
 func _draw_top_hud() -> void:
 	TopHudUI.draw(self, {
